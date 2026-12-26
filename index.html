@@ -2,7 +2,7 @@
 <html lang="ru">
 	<head>
 		<meta charset="utf-8">
-		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 		<title>ЗАЛП — Морская дуэль</title>
 		<style>
 html, body, #canvas {
@@ -83,10 +83,212 @@ body {
 		<meta name="theme-color" content="#0a1628">
 		<meta name="apple-mobile-web-app-capable" content="yes">
 		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 		<meta name="apple-mobile-web-app-title" content="ЗАЛП">
+		<style>
+html, body {
+	overscroll-behavior: none;
+	height: 100vh;
+	height: 100dvh;
+	width: 100vw;
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	margin: 0;
+	padding: 0;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+#canvas {
+	touch-action: none !important;
+	-webkit-user-select: none !important;
+	user-select: none !important;
+	-webkit-touch-callout: none !important;
+	-webkit-tap-highlight-color: transparent !important;
+}
+
+#zalp-safe-probe {
+	position: fixed;
+	inset: 0;
+	padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+	pointer-events: none;
+	visibility: hidden;
+}
+		</style>
+		<script>
+(function () {
+	// (a) Cap devicePixelRatio <= 2 so @3x mobile displays keep crisp @2x & high FPS.
+	try {
+		var dprProto = Object.getPrototypeOf(window);
+		var dprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') ||
+			(dprProto && Object.getOwnPropertyDescriptor(dprProto, 'devicePixelRatio'));
+		var getNativeDpr = (dprDesc && typeof dprDesc.get === 'function')
+			? function () { return dprDesc.get.call(window) || 1; }
+			: function () { return window.devicePixelRatio || 1; };
+		if (getNativeDpr() > 2) {
+			Object.defineProperty(window, 'devicePixelRatio', {
+				configurable: true,
+				get: function () {
+					var v = getNativeDpr();
+					return v > 2 ? 2 : v;
+				}
+			});
+		}
+	} catch (_dprErr) {
+		// Ignore locked-down WebViews where devicePixelRatio is non-configurable.
+	}
+
+	// (b) Safe Area bridge backed by #zalp-safe-probe.
+	window.__zalpSafeArea = { top: 0, bottom: 0, left: 0, right: 0 };
+	function updateSafeArea() {
+		try {
+			var probe = document.getElementById('zalp-safe-probe');
+			if (!probe && document.body) {
+				probe = document.createElement('div');
+				probe.id = 'zalp-safe-probe';
+				probe.setAttribute('aria-hidden', 'true');
+				document.body.appendChild(probe);
+			}
+			if (!probe || !window.getComputedStyle) {
+				return window.__zalpSafeArea;
+			}
+			var cs = window.getComputedStyle(probe);
+			window.__zalpSafeArea = {
+				top: Math.round(parseFloat(cs.paddingTop) || 0),
+				bottom: Math.round(parseFloat(cs.paddingBottom) || 0),
+				left: Math.round(parseFloat(cs.paddingLeft) || 0),
+				right: Math.round(parseFloat(cs.paddingRight) || 0)
+			};
+		} catch (_saErr) {}
+		return window.__zalpSafeArea;
+	}
+	window.__zalpUpdateSafeArea = updateSafeArea;
+	document.addEventListener('DOMContentLoaded', updateSafeArea, { passive: true });
+	window.addEventListener('resize', updateSafeArea, { passive: true });
+	window.addEventListener('orientationchange', function () {
+		updateSafeArea();
+		setTimeout(updateSafeArea, 150);
+		setTimeout(updateSafeArea, 400);
+	}, { passive: true });
+	if (window.visualViewport) {
+		window.visualViewport.addEventListener('resize', updateSafeArea, { passive: true });
+	}
+
+	// (c) Zero-eval Haptic bridge for Godot.
+	window.__zalpHaptic = function (ms) {
+		try {
+			if (!navigator || typeof navigator.vibrate !== 'function') {
+				return false;
+			}
+			if (Array.isArray(ms)) {
+				return !!navigator.vibrate(ms);
+			}
+			var dur = Number(ms);
+			if (!isFinite(dur) || dur <= 0) {
+				return false;
+			}
+			if (dur > 500) {
+				dur = 500;
+			}
+			return !!navigator.vibrate(Math.round(dur));
+		} catch (_hapErr) {
+			return false;
+		}
+	};
+
+	// (d) iOS Safari WebAudio lifecycle manager (tracks AudioContext & webkitAudioContext).
+	window.__zalpAudioCtxs = window.__zalpAudioCtxs || [];
+	function listAliveAudioCtxs() {
+		var alive = [];
+		for (var i = 0; i < window.__zalpAudioCtxs.length; i++) {
+			var c = window.__zalpAudioCtxs[i];
+			if (c && c.state !== 'closed') {
+				alive.push(c);
+			}
+		}
+		window.__zalpAudioCtxs = alive;
+		return alive;
+	}
+	function wrapAudioContext(OrigCtor) {
+		if (!OrigCtor || typeof Proxy !== 'function') {
+			return OrigCtor;
+		}
+		return new Proxy(OrigCtor, {
+			construct: function (target, args) {
+				var ctx = Reflect.construct(target, args, target);
+				if (ctx && window.__zalpAudioCtxs.indexOf(ctx) === -1) {
+					window.__zalpAudioCtxs.push(ctx);
+				}
+				return ctx;
+			}
+		});
+	}
+	var NativeAC = window.AudioContext;
+	var NativeWebkitAC = window.webkitAudioContext;
+	if (NativeAC) {
+		var WrappedAC = wrapAudioContext(NativeAC);
+		window.AudioContext = WrappedAC;
+		if (NativeWebkitAC === NativeAC) {
+			window.webkitAudioContext = WrappedAC;
+		} else if (NativeWebkitAC) {
+			window.webkitAudioContext = wrapAudioContext(NativeWebkitAC);
+		}
+	} else if (NativeWebkitAC) {
+		window.webkitAudioContext = wrapAudioContext(NativeWebkitAC);
+	}
+	function suspendAudio() {
+		var list = listAliveAudioCtxs();
+		for (var i = 0; i < list.length; i++) {
+			var ctx = list[i];
+			try {
+				if (ctx.state === 'running' && typeof ctx.suspend === 'function') {
+					var p = ctx.suspend();
+					if (p && typeof p.catch === 'function') {
+						p.catch(function () {});
+					}
+				}
+			} catch (_sErr) {}
+		}
+	}
+	function resumeAudio() {
+		if (document.hidden) {
+			return;
+		}
+		var list = listAliveAudioCtxs();
+		for (var i = 0; i < list.length; i++) {
+			var ctx = list[i];
+			try {
+				if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && typeof ctx.resume === 'function') {
+					var p = ctx.resume();
+					if (p && typeof p.catch === 'function') {
+						p.catch(function () {});
+					}
+				}
+			} catch (_rErr) {}
+		}
+	}
+	window.__zalpSuspendAudio = suspendAudio;
+	window.__zalpResumeAudio = resumeAudio;
+	document.addEventListener('visibilitychange', function () {
+		if (document.hidden) {
+			suspendAudio();
+		} else {
+			resumeAudio();
+		}
+	});
+	window.addEventListener('pagehide', suspendAudio);
+	window.addEventListener('pageshow', resumeAudio);
+	window.addEventListener('touchend', resumeAudio, { passive: true, capture: true });
+	window.addEventListener('pointerup', resumeAudio, { passive: true, capture: true });
+})();
+		</script>
 		<script>
 (function () {
 	var h = (location.hostname || '').toLowerCase();
+	var hrefLower = (location.href || '').toLowerCase();
 	var isYandexHost = h.indexOf('yandex') !== -1;
 	if (isYandexHost) {
 		var s = document.createElement('script');
@@ -100,14 +302,17 @@ body {
 		};
 		document.head.appendChild(s);
 	}
-	var inYandexIframe = isYandexHost;
+	var inYandexIframe = isYandexHost || h.indexOf('ysdk') !== -1 || hrefLower.indexOf('ysdk') !== -1;
 	if (!inYandexIframe) {
 		try {
 			var ref = (document.referrer || '').toLowerCase();
 			var anc = (location.ancestorOrigins && location.ancestorOrigins.length > 0)
 				? Array.prototype.join.call(location.ancestorOrigins, ' ').toLowerCase()
 				: '';
-			if (ref.indexOf('yandex') !== -1 || anc.indexOf('yandex') !== -1) {
+			if (
+				ref.indexOf('yandex') !== -1 || ref.indexOf('ysdk') !== -1 ||
+				anc.indexOf('yandex') !== -1 || anc.indexOf('ysdk') !== -1
+			) {
 				inYandexIframe = true;
 			}
 		} catch (_e) {
@@ -120,10 +325,41 @@ body {
 		location.hostname === '127.0.0.1'
 	);
 	if ('serviceWorker' in navigator && isAllowedOrigin && !inYandexIframe) {
+		const hadController = !!navigator.serviceWorker.controller;
+		var activeReg = null;
+		var reloading = false;
+		navigator.serviceWorker.addEventListener('controllerchange', function () {
+			if (!hadController || reloading) {
+				return;
+			}
+			var activeUrl =
+				(activeReg && activeReg.active && activeReg.active.scriptURL) ||
+				(navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL) ||
+				'./sw.js';
+			var prevReloaded = null;
+			try {
+				prevReloaded = sessionStorage.getItem('zalp_sw_reloaded');
+			} catch (_ssErr) {}
+			if (prevReloaded !== activeUrl) {
+				reloading = true;
+				try {
+					sessionStorage.setItem('zalp_sw_reloaded', activeUrl);
+				} catch (_ssSetErr) {}
+				window.location.reload();
+			}
+		});
 		window.addEventListener('load', function () {
-			navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function (err) {
+			navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function (reg) {
+				activeReg = reg;
+				reg.update().catch(function () {});
+			}).catch(function (err) {
 				console.warn('[ZALP PWA] ServiceWorker registration failed:', err);
 			});
+		});
+		document.addEventListener('visibilitychange', function () {
+			if (document.visibilityState === 'visible' && activeReg) {
+				activeReg.update().catch(function () {});
+			}
 		});
 	}
 })();
@@ -131,6 +367,9 @@ body {
 		<!-- ZALP-PWA-HEAD-END -->
 	</head>
 	<body>
+		<!-- ZALP-PWA-BODY-START -->
+		<div id="zalp-safe-probe" aria-hidden="true"></div>
+		<!-- ZALP-PWA-BODY-END -->
 		<canvas id="canvas">
 			Your browser does not support the canvas tag.
 		</canvas>
@@ -147,7 +386,7 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":20063392,"index.wasm":35376909},"focusCanvas":true,"gdextensionLibs":[]};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":20110544,"index.wasm":35376909},"focusCanvas":true,"gdextensionLibs":[]};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
