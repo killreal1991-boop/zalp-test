@@ -78,6 +78,7 @@ body {
 		</style>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
 		<!-- ZALP-PWA-HEAD-START -->
 		<link rel="manifest" href="manifest.webmanifest">
 		<meta name="theme-color" content="#0a1628">
@@ -87,6 +88,7 @@ body {
 		<meta name="apple-mobile-web-app-title" content="ЗАЛП">
 		<style>
 html, body {
+	background-color: #0a1628 !important;
 	overscroll-behavior: none;
 	height: 100vh;
 	height: 100dvh;
@@ -110,12 +112,110 @@ html, body {
 	-webkit-tap-highlight-color: transparent !important;
 }
 
+#status {
+	background: radial-gradient(circle at 50% 42%, #132946 0%, #0a1628 62%, #050c17 100%) !important;
+}
+
+#status-splash {
+	object-fit: contain;
+	max-width: min(86vw, 480px) !important;
+	max-height: 62vh !important;
+	border-radius: 14px;
+	box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+#status-progress {
+	bottom: 11% !important;
+	width: min(64vw, 320px) !important;
+	height: 10px;
+	appearance: none;
+	-webkit-appearance: none;
+	border: 1px solid rgba(212, 168, 79, 0.55);
+	border-radius: 999px;
+	background: #0f223d;
+	overflow: hidden;
+}
+
+#status-progress::-webkit-progress-bar {
+	background: #0f223d;
+	border-radius: 999px;
+}
+
+#status-progress::-webkit-progress-value {
+	background: linear-gradient(90deg, #b9872b 0%, #f0cd75 100%);
+	border-radius: 999px;
+}
+
+#status-progress::-moz-progress-bar {
+	background: linear-gradient(90deg, #b9872b 0%, #f0cd75 100%);
+	border-radius: 999px;
+}
+
 #zalp-safe-probe {
 	position: fixed;
 	inset: 0;
 	padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 	pointer-events: none;
 	visibility: hidden;
+}
+
+#zalp-rotate-overlay {
+	display: none;
+	position: fixed;
+	inset: 0;
+	z-index: 99999;
+	background: radial-gradient(circle at 50% 40%, #142c4c 0%, #091526 70%, #040a14 100%);
+	color: #f6e7c1;
+	font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	padding: 20px;
+	box-sizing: border-box;
+	touch-action: none;
+}
+
+#zalp-rotate-overlay .zalp-rot-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	padding: 20px 28px;
+	border-radius: 16px;
+	background: rgba(10, 22, 40, 0.88);
+	border: 1.5px solid rgba(212, 168, 79, 0.65);
+	box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+
+#zalp-rotate-overlay .zalp-rot-icon {
+	width: 56px;
+	height: 56px;
+	color: #f0cd75;
+	animation: zalp-rot-tilt 2.2s ease-in-out infinite;
+}
+
+#zalp-rotate-overlay .zalp-rot-title {
+	font-size: 18px;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	color: #f8ebd0;
+}
+
+#zalp-rotate-overlay .zalp-rot-sub {
+	font-size: 13px;
+	color: #b7c8e0;
+}
+
+@keyframes zalp-rot-tilt {
+	0%, 100% { transform: rotate(-90deg); }
+	45%, 65% { transform: rotate(0deg); }
+}
+
+@media (orientation: landscape) and (max-height: 520px) and (pointer: coarse) {
+	#zalp-rotate-overlay {
+		display: flex !important;
+	}
 }
 		</style>
 		<script>
@@ -283,26 +383,86 @@ html, body {
 	window.addEventListener('pageshow', resumeAudio);
 	window.addEventListener('touchend', resumeAudio, { passive: true, capture: true });
 	window.addEventListener('pointerup', resumeAudio, { passive: true, capture: true });
+
+	// (e) Block browser context menus, text selection, drag, scroll keys, and edge swipe-back.
+	function _blockEvent(e) {
+		if (e && e.cancelable !== false) {
+			e.preventDefault();
+		}
+	}
+	window.addEventListener('contextmenu', _blockEvent, { capture: true });
+	document.addEventListener('contextmenu', _blockEvent, { capture: true });
+	document.addEventListener('selectstart', _blockEvent, { capture: true });
+	window.addEventListener('dragstart', _blockEvent, { capture: true });
+	document.addEventListener('dragstart', _blockEvent, { capture: true });
+	window.addEventListener('keydown', function (e) {
+		var t = e.target || document.activeElement;
+		if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
+			return;
+		}
+		var code = e.code || '';
+		var key = e.key || '';
+		if (
+			code === 'Space' || key === ' ' || key === 'Spacebar' ||
+			code === 'ArrowUp' || key === 'ArrowUp' ||
+			code === 'ArrowDown' || key === 'ArrowDown' ||
+			code === 'ArrowLeft' || key === 'ArrowLeft' ||
+			code === 'ArrowRight' || key === 'ArrowRight' ||
+			code === 'PageUp' || key === 'PageUp' ||
+			code === 'PageDown' || key === 'PageDown'
+		) {
+			e.preventDefault();
+		}
+	}, { passive: false, capture: true });
+	window.addEventListener('touchstart', function (e) {
+		if (!e.touches || e.touches.length !== 1) {
+			return;
+		}
+		var x = e.touches[0].clientX;
+		var w = window.innerWidth || document.documentElement.clientWidth || 0;
+		if ((x < 24 || (w > 0 && x > w - 24)) && e.cancelable) {
+			e.preventDefault();
+		}
+	}, { passive: false, capture: true });
 })();
 		</script>
 		<script>
 (function () {
+	// Safe stub for PWA / GitHub Pages (no Yandex SDK script, zero 404s).
+	window.__zalpCloudData = null;
+	window.__zalpCloudLoaded = false;
+	window.__zalpRvState = { id: '', status: 'idle', rewarded: false };
+	window.__zalpYsdk = {
+		ready: false,
+		sdk: null,
+		mode: 'pwa',
+		isYandexEnv: false,
+		init: function () { return Promise.resolve(null); },
+		loadingReady: function () { return false; },
+		gameplayStart: function () { return false; },
+		gameplayStop: function () { return false; },
+		showRewarded: function () { return false; },
+		showFullscreenAdv: function () { return false; },
+		cloudLoad: function () {
+			window.__zalpCloudData = '';
+			window.__zalpCloudLoaded = true;
+			try { if (typeof window._zalpOnCloudLoaded === 'function') window._zalpOnCloudLoaded(''); } catch (_e1) {}
+			try { if (typeof window.__zalpOnCloudLoaded === 'function' && window.__zalpOnCloudLoaded !== window._zalpOnCloudLoaded) window.__zalpOnCloudLoaded(''); } catch (_e2) {}
+			return false;
+		},
+		cloudSave: function () { return false; },
+		tryReview: function () { return false; },
+		tryShortcut: function () { return false; },
+		serverTime: function () { return 0; },
+		setLeaderboardScore: function () { return false; }
+	};
+
 	var h = (location.hostname || '').toLowerCase();
 	var hrefLower = (location.href || '').toLowerCase();
-	var isYandexHost = h.indexOf('yandex') !== -1;
-	if (isYandexHost) {
-		var s = document.createElement('script');
-		s.src = '/sdk.js';
-		s.async = true;
-		s.onerror = function () {
-			var f = document.createElement('script');
-			f.src = 'https://yandex.ru/games/sdk/v2';
-			f.async = true;
-			document.head.appendChild(f);
-		};
-		document.head.appendChild(s);
-	}
-	var inYandexIframe = isYandexHost || h.indexOf('ysdk') !== -1 || hrefLower.indexOf('ysdk') !== -1;
+	var inYandexIframe = (
+		h.indexOf('yandex') !== -1 || h.indexOf('playhop') !== -1 ||
+		h.indexOf('ysdk') !== -1 || hrefLower.indexOf('ysdk') !== -1
+	);
 	if (!inYandexIframe) {
 		try {
 			var ref = (document.referrer || '').toLowerCase();
@@ -310,8 +470,8 @@ html, body {
 				? Array.prototype.join.call(location.ancestorOrigins, ' ').toLowerCase()
 				: '';
 			if (
-				ref.indexOf('yandex') !== -1 || ref.indexOf('ysdk') !== -1 ||
-				anc.indexOf('yandex') !== -1 || anc.indexOf('ysdk') !== -1
+				ref.indexOf('yandex') !== -1 || ref.indexOf('playhop') !== -1 || ref.indexOf('ysdk') !== -1 ||
+				anc.indexOf('yandex') !== -1 || anc.indexOf('playhop') !== -1 || anc.indexOf('ysdk') !== -1
 			) {
 				inYandexIframe = true;
 			}
@@ -325,7 +485,7 @@ html, body {
 		location.hostname === '127.0.0.1'
 	);
 	if ('serviceWorker' in navigator && isAllowedOrigin && !inYandexIframe) {
-		const hadController = !!navigator.serviceWorker.controller;
+		var hadController = !!navigator.serviceWorker.controller;
 		var activeReg = null;
 		var reloading = false;
 		navigator.serviceWorker.addEventListener('controllerchange', function () {
@@ -369,6 +529,18 @@ html, body {
 	<body>
 		<!-- ZALP-PWA-BODY-START -->
 		<div id="zalp-safe-probe" aria-hidden="true"></div>
+		<div id="zalp-rotate-overlay" role="dialog" aria-live="polite" aria-label="Поверните устройство вертикально">
+			<div class="zalp-rot-card">
+				<svg class="zalp-rot-icon" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+					<rect x="19" y="8" width="26" height="48" rx="5" stroke="currentColor" stroke-width="3.2" fill="rgba(240,205,117,0.12)"/>
+					<line x1="28" y1="49" x2="36" y2="49" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+					<path d="M52 22a18 18 0 0 1-5 24" stroke="#d4a84f" stroke-width="2.6" stroke-linecap="round"/>
+					<polyline points="47,17 52,22 57,17" stroke="#d4a84f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+				</svg>
+				<div class="zalp-rot-title">Поверните устройство вертикально</div>
+				<div class="zalp-rot-sub">ЗАЛП — Морская дуэль</div>
+			</div>
+		</div>
 		<!-- ZALP-PWA-BODY-END -->
 		<canvas id="canvas">
 			Your browser does not support the canvas tag.
@@ -386,7 +558,7 @@ html, body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":20165136,"index.wasm":35376909},"focusCanvas":true,"gdextensionLibs":[]};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":14778032,"index.wasm":35376909},"focusCanvas":true,"gdextensionLibs":[]};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
