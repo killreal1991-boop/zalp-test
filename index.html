@@ -90,6 +90,7 @@ body {
 html, body {
 	background-color: #0a1628 !important;
 	overscroll-behavior: none;
+	touch-action: none;
 	height: 100vh;
 	height: 100dvh;
 	width: 100vw;
@@ -113,6 +114,7 @@ html, body {
 }
 
 #status {
+	touch-action: none;
 	background: radial-gradient(circle at 50% 42%, #132946 0%, #0a1628 62%, #050c17 100%) !important;
 }
 
@@ -312,8 +314,26 @@ html, body {
 		window.__zalpAudioCtxs = alive;
 		return alive;
 	}
+	function _patchAudioResumeProto(proto) {
+		if (!proto || typeof proto.resume !== 'function' || proto.__zalpResumePatched) {
+			return;
+		}
+		var origResume = proto.resume;
+		proto.__zalpOrigResume = origResume;
+		proto.__zalpResumePatched = true;
+		proto.resume = function () {
+			if (document.hidden || window.__zalpAudioLocked) {
+				return Promise.resolve();
+			}
+			return origResume.apply(this, arguments);
+		};
+	}
 	function wrapAudioContext(OrigCtor) {
-		if (!OrigCtor || typeof Proxy !== 'function') {
+		if (!OrigCtor) {
+			return OrigCtor;
+		}
+		_patchAudioResumeProto(OrigCtor.prototype);
+		if (typeof Proxy !== 'function') {
 			return OrigCtor;
 		}
 		return new Proxy(OrigCtor, {
@@ -353,8 +373,22 @@ html, body {
 			} catch (_sErr) {}
 		}
 	}
+	window.__zalpAudioLocks = window.__zalpAudioLocks || { sdk: false, rv: false, fs: false };
+	window.__zalpAudioLocked = false;
+	function _syncAudioLock() {
+		var lk = window.__zalpAudioLocks || {};
+		window.__zalpAudioLocked = !!(lk.sdk || lk.rv || lk.fs);
+	}
+	window.__zalpSetAudioLock = function (key, locked) {
+		window.__zalpAudioLocks = window.__zalpAudioLocks || { sdk: false, rv: false, fs: false };
+		window.__zalpAudioLocks[key] = !!locked;
+		_syncAudioLock();
+		if (window.__zalpAudioLocked) {
+			suspendAudio();
+		}
+	};
 	function resumeAudio() {
-		if (document.hidden) {
+		if (document.hidden || window.__zalpAudioLocked) {
 			return;
 		}
 		var list = listAliveAudioCtxs();
@@ -414,13 +448,27 @@ html, body {
 			e.preventDefault();
 		}
 	}, { passive: false, capture: true });
+	window.addEventListener('gesturestart', _blockEvent, { passive: false, capture: true });
+	window.addEventListener('gesturechange', _blockEvent, { passive: false, capture: true });
+	window.addEventListener('gestureend', _blockEvent, { passive: false, capture: true });
+	document.addEventListener('gesturestart', _blockEvent, { passive: false, capture: true });
+	document.addEventListener('gesturechange', _blockEvent, { passive: false, capture: true });
+	document.addEventListener('gestureend', _blockEvent, { passive: false, capture: true });
+	window.addEventListener('touchmove', function (e) {
+		if (!e.cancelable) {
+			return;
+		}
+		if ((e.touches && e.touches.length > 1) || (e.target && e.target.id === 'canvas')) {
+			e.preventDefault();
+		}
+	}, { passive: false, capture: true });
 	window.addEventListener('touchstart', function (e) {
 		if (!e.touches || e.touches.length !== 1) {
 			return;
 		}
 		var x = e.touches[0].clientX;
 		var w = window.innerWidth || document.documentElement.clientWidth || 0;
-		if ((x < 24 || (w > 0 && x > w - 24)) && e.cancelable) {
+		if ((x < 32 || (w > 0 && x > w - 32)) && e.cancelable) {
 			e.preventDefault();
 		}
 	}, { passive: false, capture: true });
@@ -429,11 +477,15 @@ html, body {
 		<script>
 (function () {
 	// Safe stub for PWA / GitHub Pages (no Yandex SDK script, zero 404s).
+	window.__zalpBuildHash = '4faf85cfddec';
+	window.__zalpInBattle = !!window.__zalpInBattle;
+	window.__zalpReloadPending = false;
 	window.__zalpCloudData = null;
 	window.__zalpCloudLoaded = false;
 	window.__zalpRvState = { id: '', status: 'idle', rewarded: false };
 	window.__zalpYsdk = {
 		ready: false,
+		paused: false,
 		sdk: null,
 		mode: 'pwa',
 		isYandexEnv: false,
@@ -488,28 +540,67 @@ html, body {
 		var hadController = !!navigator.serviceWorker.controller;
 		var activeReg = null;
 		var reloading = false;
+		function requestSwBuildHash(ctrl, onDone) {
+			var done = false;
+			function finish(hVal) {
+				if (done) return;
+				done = true;
+				onDone(hVal || '');
+			}
+			if (!ctrl || typeof ctrl.postMessage !== 'function' || typeof MessageChannel === 'undefined') {
+				finish('');
+				return;
+			}
+			try {
+				var ch = new MessageChannel();
+				var tm = setTimeout(function () { finish(''); }, 1200);
+				ch.port1.onmessage = function (ev) {
+					clearTimeout(tm);
+					var bh = (ev && ev.data && typeof ev.data.buildHash === 'string') ? ev.data.buildHash : '';
+					finish(bh);
+				};
+				ctrl.postMessage({ type: 'ZALP_GET_VERSION' }, [ch.port2]);
+			} catch (_mcErr) {
+				finish('');
+			}
+		}
 		navigator.serviceWorker.addEventListener('controllerchange', function () {
 			if (!hadController || reloading) {
 				return;
 			}
-			var activeUrl =
-				(activeReg && activeReg.active && activeReg.active.scriptURL) ||
-				(navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL) ||
-				'./sw.js';
-			var prevReloaded = null;
-			try {
-				prevReloaded = sessionStorage.getItem('zalp_sw_reloaded');
-			} catch (_ssErr) {}
-			if (prevReloaded !== activeUrl) {
+			var ctrl = navigator.serviceWorker.controller || (activeReg && activeReg.active) || null;
+			requestSwBuildHash(ctrl, function (newHash) {
+				if (reloading) {
+					return;
+				}
+				var curHash = String(window.__zalpBuildHash || '');
+				var versionKey = newHash || ('sw-' + String(Date.now()));
+				if (newHash && curHash && newHash === curHash) {
+					return;
+				}
+				var prevReloaded = null;
+				try {
+					prevReloaded = sessionStorage.getItem('zalp_sw_reloaded_hash');
+				} catch (_ssErr) {}
+				if (prevReloaded === versionKey) {
+					return;
+				}
+				if (window.__zalpInBattle) {
+					window.__zalpReloadPending = true;
+					try {
+						sessionStorage.setItem('zalp_sw_reloaded_hash', versionKey);
+					} catch (_ssSetErr1) {}
+					return;
+				}
 				reloading = true;
 				try {
-					sessionStorage.setItem('zalp_sw_reloaded', activeUrl);
-				} catch (_ssSetErr) {}
+					sessionStorage.setItem('zalp_sw_reloaded_hash', versionKey);
+				} catch (_ssSetErr2) {}
 				window.location.reload();
-			}
+			});
 		});
 		window.addEventListener('load', function () {
-			navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function (reg) {
+			navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then(function (reg) {
 				activeReg = reg;
 				reg.update().catch(function () {});
 			}).catch(function (err) {
@@ -558,7 +649,7 @@ html, body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":14778032,"index.wasm":35376909},"focusCanvas":true,"gdextensionLibs":[]};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":14813936,"index.wasm":35376909},"focusCanvas":true,"gdextensionLibs":[]};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
